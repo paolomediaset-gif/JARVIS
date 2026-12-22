@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>J.A.R.V.I.S.</title>
+<style>
+:root{--bg:#040b18;--line:#1d4f7a;--hi:#6fd6ff;--tx:#d9f3ff;--mu:#6f93ad}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:radial-gradient(circle at 80% 10%,#0c2a4d,var(--bg) 60%) fixed;color:var(--tx);font:15px/1.45 -apple-system,system-ui,sans-serif;min-height:100vh;padding:calc(env(safe-area-inset-top) + 16px) 18px calc(env(safe-area-inset-bottom) + 24px)}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+#ora{font-size:52px;font-weight:200;letter-spacing:2px;font-variant-numeric:tabular-nums}
+.mu{color:var(--mu);font-size:12px;letter-spacing:2px;text-transform:uppercase}
+#orb{width:124px;height:124px;border:0;background:none;flex:none;cursor:pointer}
+section{margin-top:22px;border-top:1px solid var(--line);padding-top:12px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+.b,a.b{border:1px solid var(--line);background:#08182d99;color:var(--tx);border-radius:12px;padding:12px 6px;font:inherit;font-size:13px;text-align:center;text-decoration:none;display:block;cursor:pointer}
+.b:active{border-color:var(--hi)}
+#chat{position:fixed;inset:0;background:#040b18f7;display:none;flex-direction:column;padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 12px)}
+#chat.on{display:flex}
+#log{flex:1;overflow-y:auto;margin:12px 0;display:flex;flex-direction:column;gap:10px}
+.m{max-width:88%;padding:10px 12px;border-radius:14px;border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.io{align-self:flex-end;background:#0d3358}
+.j{align-self:flex-start;background:#08182d}
+.row{display:flex;gap:8px}
+input[type=text],input[type=password],textarea{flex:1;min-width:0;width:100%;background:#08182d;border:1px solid var(--line);border-radius:12px;color:var(--tx);padding:11px;font:inherit;font-size:16px}
+.list{display:grid;gap:8px;margin-top:10px}
+label{display:block;margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <p class="mu">J.A.R.V.I.S.</p>
+    <div id="ora">--:--</div>
+    <p class="mu" id="data"></p>
+    <p id="meteo" style="margin-top:8px">Meteo: tocca “Posizione”</p>
+  </div>
+  <canvas id="orb" role="button" tabindex="0" aria-label="Apri la chat"></canvas>
+</header>
+
+<section><p class="mu">App</p><div class="grid">
+  <a class="b" href="whatsapp://">WhatsApp</a>
+  <a class="b" href="https://maps.google.com" target="_blank">Maps</a>
+  <a class="b" href="spotify://">Spotify</a>
+  <a class="b" href="youtube://">YouTube</a>
+  <a class="b" href="instagram://">Instagram</a>
+  <label class="b" style="margin:0">Menù 📷<input id="foto" type="file" accept="image/*" capture="environment" hidden></label>
+</div></section>
+
+<section><p class="mu">Vicino a te</p><div class="grid">
+  <button class="b" id="pos">Posizione</button>
+  <button class="b" data-luogo="restaurant">Ristoranti</button>
+  <button class="b" data-luogo="pub|bar">Pub</button>
+  <button class="b" data-luogo="fast_food">Panini e fast food</button>
+</div><div class="list" id="luoghi"></div></section>
+
+<section><p class="mu">Configurazione</p>
+  <label>I tuoi gusti<textarea id="gusti" rows="2" placeholder="Es. amo il piccante, niente funghi"></textarea></label>
+  <label>Chiave Gemini (resta solo su questo telefono)<input id="key" type="password" autocomplete="off"></label>
+  <label>Modello<input id="modello" type="text" value="gemini-3.8-flash"></label>
+</section>
+
+<div id="chat">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <p class="mu">Canale vocale</p>
+    <div class="row"><button class="b" id="pulisci">Cancella memoria</button><button class="b" id="chiudi">Chiudi</button></div>
+  </div>
+  <div id="log"></div>
+  <form class="row" id="f">
+    <button class="b" type="button" id="mic" aria-label="Parla">🎙️</button>
+    <input type="text" id="in" placeholder="Scrivi a Jarvis…" autocomplete="off">
+    <button class="b">Invia</button>
+  </form>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const leggi=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const salva=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let storia=leggi('storia',[]), posizione=null, meteoTesto='non disponibile', voce=false, locali=[];
+
+for(const id of ['gusti','key','modello']){
+  $(id).value=leggi(id,$(id).value);
+  $(id).oninput=()=>salva(id,$(id).value.trim());
+}
+
+function orologio(){
+  const d=new Date();
+  $('ora').textContent=d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
+  $('data').textContent=d.toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'});
+}
+orologio();setInterval(orologio,1000);
+
+// Sfera di puntini
+const c=$('orb'),x=c.getContext('2d'),S=124,r=devicePixelRatio||1;
+c.width=c.height=S*r;x.scale(r,r);
+const P=Array.from({length:2400},(_,i)=>{const y=1-2*(i+.5)/2400,q=Math.sqrt(1-y*y),a=i*2.39996;return[Math.cos(a)*q,y,Math.sin(a)*q]});
+function disegna(t){
+  x.clearRect(0,0,S,S);
+  const a=t/4000,co=Math.cos(a),si=Math.sin(a),R=54+Math.sin(t/700)*2;
+  for(const [px,py,pz] of P){
+    const X=px*co-pz*si,Z=px*si+pz*co;
+    x.fillStyle=`rgba(111,214,255,${.15+(Z+1)*.38})`;
+    x.fillRect(S/2+X*R,S/2+py*R,1.1,1.1);
+  }
+  requestAnimationFrame(disegna);
+}
+requestAnimationFrame(disegna);
+
+function bolla(testo,chi){
+  const d=document.createElement('div');d.className='m '+chi;d.textContent=testo;
+  $('log').appendChild(d);$('log').scrollTop=1e9;return d;
+}
+function mostraStoria(){$('log').textContent='';storia.forEach(m=>bolla(m.t,m.r==='user'?'io':'j'))}
+function apri(){$('chat').classList.add('on');mostraStoria();if(!storia.length)bolla('Ai suoi ordini, Signor Stark.','j')}
+c.onclick=apri;
+c.onkeydown=e=>{if(e.key==='Enter')apri()};
+$('chiudi').onclick=()=>{$('chat').classList.remove('on');speechSynthesis?.cancel()};
+$('pulisci').onclick=()=>{if(confirm('Cancello tutta la memoria della chat?')){storia=[];salva('storia',storia);mostraStoria()}};
+
+async function gemini(contents){
+  const key=$('key').value.trim();
+  if(!key)throw new Error('Manca la chiave Gemini: inseriscila in Configurazione.');
+  const sistema=`Sei J.A.R.V.I.S. Parli italiano, con cortesia da maggiordomo britannico, calmo, con ironia asciutta. Chiami l'utente Signor Stark. Vai al punto. Se non sai qualcosa, dillo e non inventare menù, orari o valutazioni.
+Ora: ${new Date().toLocaleString('it-IT')}. Meteo: ${meteoTesto}. Gusti: ${$('gusti').value||'non indicati'}. Locali vicini trovati: ${locali.join(', ')||'nessuna ricerca fatta'}.`;
+  const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent($('modello').value.trim())}:generateContent`,{
+    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
+    body:JSON.stringify({system_instruction:{parts:[{text:sistema}]},contents})});
+  const j=await res.json();
+  if(!res.ok)throw new Error(j.error?.message||'Errore '+res.status);
+  const t=j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('');
+  if(!t)throw new Error('Nessuna risposta.');
+  return t;
+}
+function parla(t){
+  if(!voce||!window.speechSynthesis)return;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(t);u.lang='it-IT';speechSynthesis.speak(u);
+}
+function ricorda(domanda,risposta){
+  storia.push({r:'user',t:domanda},{r:'model',t:risposta});
+  storia=storia.slice(-60);salva('storia',storia);
+}
+const APP={whatsapp:'whatsapp://',maps:'https://maps.google.com',spotify:'spotify://',youtube:'youtube://',instagram:'instagram://'};
+async function invia(testo){
+  bolla(testo,'io');
+  const app=testo.toLowerCase().match(/apri\s+(whatsapp|maps|spotify|youtube|instagram)/)?.[1];
+  if(app){
+    const a=document.createElement('a');a.className='b m j';a.href=APP[app];a.textContent='Apri '+app;
+    $('log').appendChild(a);$('log').scrollTop=1e9;return;
+  }
+  if(/che ore? (sono|è)/i.test(testo)){
+    const t=`Sono le ${$('ora').textContent}, Signor Stark.`;bolla(t,'j');parla(t);ricorda(testo,t);return;
+  }
+  const attesa=bolla('Elaboro…','j');
+  try{
+    const contents=[...storia.slice(-20),{r:'user',t:testo}].map(m=>({role:m.r,parts:[{text:m.t}]}));
+    const t=await gemini(contents);
+    attesa.textContent=t;parla(t);ricorda(testo,t);
+  }catch(e){attesa.textContent=e.message}
+}
+$('f').onsubmit=e=>{e.preventDefault();const t=$('in').value.trim();if(t){$('in').value='';voce=false;invia(t)}};
+
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+$('mic').onclick=()=>{
+  if(!SR){bolla('Voce non disponibile qui: usi il microfono della tastiera.','j');return}
+  const s=new SR();s.lang='it-IT';
+  s.onresult=e=>{voce=true;invia(e.results[0][0].transcript)};
+  s.onerror=()=>bolla('Non ho sentito. Controlli il permesso del microfono.','j');
+  speechSynthesis?.cancel();s.start();
+};
+
+function posiziona(){
+  return new Promise((ok,no)=>{
+    if(posizione)return ok(posizione);
+    if(!navigator.geolocation)return no(new Error('GPS non disponibile'));
+    navigator.geolocation.getCurrentPosition(p=>ok(posizione=p.coords),()=>no(new Error('Posizione non autorizzata')),{timeout:15000});
+  });
+}
+async function meteo(){
+  try{
+    const p=await posiziona();
+    const res=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,weather_code&timezone=auto`);
+    const {current:m}=await res.json();
+    const k=m.weather_code;
+    const cielo=k===0?'sereno':k<=3?'nuvoloso':k<=48?'nebbia':k<=67?'pioggia':k<=77?'neve':k<=82?'rovesci':k<=86?'neve':'temporale';
+    meteoTesto=`${Math.round(m.temperature_2m)}°C, ${cielo}`;
+    $('meteo').textContent=meteoTesto;
+  }catch(e){$('meteo').textContent=e.message||'Meteo non disponibile'}
+}
+$('pos').onclick=meteo;
+
+document.querySelectorAll('[data-luogo]').forEach(b=>b.onclick=async()=>{
+  const box=$('luoghi');box.textContent='Cerco…';
+  try{
+    const p=await posiziona();
+    const q=`[out:json][timeout:20];nwr(around:2000,${p.latitude},${p.longitude})[amenity~"^(${b.dataset.luogo})$"][name];out center 60;`;
+    const res=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q));
+    if(!res.ok)throw new Error('Servizio mappe occupato, riprova tra poco.');
+    const dist=e=>{const la=e.lat??e.center.lat,lo=e.lon??e.center.lon;return Math.hypot((la-p.latitude)*111000,(lo-p.longitude)*111000*Math.cos(p.latitude*Math.PI/180))};
+    const trovati=(await res.json()).elements.sort((a,b)=>dist(a)-dist(b)).slice(0,8);
+    box.textContent=trovati.length?'':'Nessun locale entro 2 km.';
+    locali=trovati.map(e=>e.tags.name);
+    for(const e of trovati){
+      const a=document.createElement('a');a.className='b';a.target='_blank';
+      const dove=(e.lat??e.center.lat)+','+(e.lon??e.center.lon);
+      a.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(e.tags.name+' '+dove);
+      a.textContent=`${e.tags.name} · ${Math.round(dist(e))} m`;box.appendChild(a);
+    }
+  }catch(e){box.textContent=e.message}
+});
+
+$('foto').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  apri();const attesa=bolla('Leggo il menù…','j');
+  try{
+    const img=await createImageBitmap(file),k=Math.min(1,1600/Math.max(img.width,img.height));
+    const cv=document.createElement('canvas');cv.width=img.width*k;cv.height=img.height*k;
+    cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+    const t=await gemini([{role:'user',parts:[{text:'Leggi questo menù e consigliami cosa prendere in base ai miei gusti. Se qualcosa non si legge, dillo.'},{inline_data:{mime_type:'image/jpeg',data:cv.toDataURL('image/jpeg',.85).split(',')[1]}}]}]);
+    attesa.textContent=t;ricorda('Ti ho mostrato la foto di un menù.',t);
+  }catch(err){attesa.textContent=err.message}
+};
+</script>
+</body>
+</html>
